@@ -1,0 +1,40 @@
+{
+  "name": "ghost-write",
+  "version": "1.0.0",
+  "command_name": "ghost-write",
+  "extension_author": "Kazuma Matsumoto",
+  "original_author": "Kazuma Matsumoto",
+  "repo_url": "https://github.com/y637F9QQ2x/ghost-write",
+  "help": "Section-backed file read/write that bypasses minifilter IRP_MJ_WRITE and IRP_MJ_READ monitoring.",
+  "long_help": "Reads or writes files through file-backed section mappings. Write path: maps an RW section view, copies data, flushes via NtFlushVirtualMemory as paging I/O (IRP_PAGING_IO | IRP_NOCACHE). Most EDR minifilters skip paging I/O. Read path: maps a readonly section, reads via page faults handled by the Memory Manager. Zero IRP_MJ_READ generated. x64 only.\n\nModes: 0 = read, 1 = write.\nWrite mode requires the data argument (file path on operator machine).",
+  "entrypoint": "go",
+  "depends_on": "coff-loader",
+  "init": "",
+  "files": [
+    {
+      "os": "windows",
+      "arch": "amd64",
+      "path": "ghost_write.x64.o"
+    }
+  ],
+  "arguments": [
+    {
+      "name": "mode",
+      "desc": "0 = read, 1 = write",
+      "type": "short",
+      "optional": false
+    },
+    {
+      "name": "path",
+      "desc": "Target file path on the remote host",
+      "type": "string",
+      "optional": false
+    },
+    {
+      "name": "data",
+      "desc": "Local file to write (write mode only)",
+      "type": "file",
+      "optional": true
+    }
+  ]
+}
