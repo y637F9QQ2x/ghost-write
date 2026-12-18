@@ -1,8 +1,7 @@
 # ghost-write BOF -- Section-backed file I/O (minifilter paging I/O blind spot).
 
 NAME    := ghost_write
-SRC     := src
-COMMON  := $(SRC)/common
+COMMON  := common
 
 CC_X64  := x86_64-w64-mingw32-gcc
 STRIP64 := x86_64-w64-mingw32-objcopy --strip-unneeded
@@ -12,13 +11,13 @@ WARN    := -Wall -Wextra
 
 all: $(NAME).x64.o
 
-$(NAME).x64.o: $(SRC)/entry.c
-	$(CC_X64) $(CFLAGS) $(WARN) -o $@ $(SRC)/entry.c
+$(NAME).x64.o: entry.c
+	$(CC_X64) $(CFLAGS) $(WARN) -o $@ entry.c
 	$(STRIP64) $@
 
 # Standalone test exe -- links ntdll for Nt* API stubs via import lib.
-test: $(SRC)/entry.c
-	$(CC_X64) -I$(COMMON) -g -O0 -DTEST -o $(NAME).exe $(SRC)/entry.c $(COMMON)/beacon_stubs.c -lntdll
+test: entry.c
+	$(CC_X64) -I$(COMMON) -g -O0 -DTEST -o $(NAME).exe entry.c $(COMMON)/beacon_stubs.c -lntdll
 
 # Verify no CRT helper relocations and no sensitive strings.
 verify: $(NAME).x64.o
@@ -27,7 +26,7 @@ verify: $(NAME).x64.o
 	@echo "--- .rdata string check ---"
 	@objdump -s -j .rdata $(NAME).x64.o 2>/dev/null || echo "(no .rdata section)"
 	@echo "--- DFR symbol check ---"
-	@objdump -t $(NAME).x64.o | grep -iE 'NTDLL\$$|KERNEL32\$$|KERNELBASE\$$|ADVAPI32\$$' \
+	@objdump -t $(NAME).x64.o | grep -iE 'NTDLL\$|KERNEL32\$|KERNELBASE\$|ADVAPI32\$' \
 	  && echo "WARNING: DFR symbols found" || echo "OK: no NTDLL/KERNEL32 DFR symbols"
 	@echo "--- sensitive string check ---"
 	@strings $(NAME).x64.o | grep -iE 'ntdll|kernel32|kernelbase|advapi|NtAlloc|NtWrite|NtProtect|NtCreate|NtMap|NtOpen|NtFlush|NtSet|NtQuery|NtClose' \

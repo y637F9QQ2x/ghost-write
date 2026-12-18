@@ -1,65 +1,101 @@
 # ghost-write
 
-Section-backed file I/O exploiting the minifilter paging I/O blind spot for stealthy local file staging.
+Section-backed file I/O exploiting the minifilter paging I/O blind spot.
 
 ## Mechanism
 
-Chains two behaviors discovered through original reverse engineering of the Windows NT I/O subsystem and Memory Manager interaction:
+Standard `NtWriteFile` / `NtReadFile` generate `IRP_MJ_WRITE` / `IRP_MJ_READ` that EDR minifilters intercept at the filesystem device stack. This BOF replaces both with file-backed section mappings:
 
-1. **Write path** -- File-backed section mapping converts user-initiated writes into paging I/O. Data is written to an RW section view (pure memory operation, zero IRPs), then `NtFlushVirtualMemory` flushes dirty pages with `IRP_PAGING_IO | IRP_SYNCHRONOUS_PAGING_IO | IRP_NOCACHE` flags. Most EDR minifilters skip paging I/O in their `IRP_MJ_WRITE` dispatch routines for performance, so the write is invisible to them.
+**Write path**: Creates a file-backed section, maps an RW view into own process, writes data as a pure memory operation (zero IRPs), then calls `NtFlushVirtualMemory` which flushes dirty pages via paging I/O (`IRP_PAGING_IO | IRP_SYNCHRONOUS_PAGING_IO | IRP_NOCACHE`). Most EDR minifilters register only for normal (non-paging) I/O and never see the write.
 
-2. **Read path** -- Section-mapped read triggers page faults handled entirely by the Memory Manager (`MmAccessFault` -> `CcMapData` / `IoPageRead` internally). Zero `IRP_MJ_READ` events are generated to the filesystem device stack. Confirmed by Procmon even after cache flush.
+**Read path**: Creates a readonly file-backed section, maps a readonly view, then reads via `BeaconOutput` directly from the mapped region. Page faults are handled entirely by the Memory Manager (`MmAccessFault`). **Zero `IRP_MJ_READ` events are generated** -- confirmed by Procmon even after filesystem cache flush.
 
-## ETW-TI / Minifilter Profile
+## Telemetry
 
-| Event | Write Path | Read Path |
-|-------|-----------|-----------|
-| IRP_MJ_CREATE | Generated (unavoidable) | Generated (unavoidable) |
-| IRP_MJ_WRITE | Generated as paging I/O only (skipped by most minifilters) | Not generated |
-| IRP_MJ_READ | Not generated | Not generated |
-| NtCreateSection | Kernel section object created | Kernel section object created |
-| NtMapViewOfSection | Local process only (not remote) | Local process only (not remote) |
-| ALLOCVM_REMOTE | Not generated | Not generated |
-| WRITEVM_REMOTE | Not generated | Not generated |
-| PROTECTEXECVM | Not generated | Not generated |
+### ETW-TI kernel events
 
-**Kernel callbacks**: No process creation callbacks (`PsSetCreateProcessNotifyRoutine`), no thread creation callbacks, no handle creation callbacks (`ObRegisterCallbacks`) triggered. File system minifilter callbacks for `IRP_MJ_CREATE` fire on both paths. `IRP_MJ_WRITE` pre/post callbacks fire only if the minifilter does not skip paging I/O (most do skip it).
+| Event | Status |
+|-------|--------|
+| All ETW-TI events | **Zero.** All operations are local (own process). No cross-process handle, no remote memory, no thread manipulation. |
 
-**Handle access masks**: File opened with `GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE` (write) or `GENERIC_READ | SYNCHRONIZE` (read). Section created with `SECTION_MAP_READ | SECTION_MAP_WRITE` (write) or `SECTION_MAP_READ` (read). No process handles opened.
+### Minifilter IRPs
 
-**User-mode hook evasion**: All NT APIs dispatched via indirect syscall (`syscall;ret` gadget in ntdll). Return-address spoofing on all calls except `NtCreateFile` (11 parameters, exceeds spoof trampoline limit; `IRP_MJ_CREATE` is unavoidable and benign).
+| IRP | Write path | Read path |
+|-----|-----------|-----------|
+| `IRP_MJ_CREATE` | Yes (unavoidable) | Yes (unavoidable) |
+| `IRP_MJ_WRITE` | Paging I/O only (`IRP_PAGING_IO \| IRP_NOCACHE`) | None |
+| `IRP_MJ_READ` | None | **None** |
 
-**Known Sigma rules**: No specific Sigma rules target section-backed paging I/O file writes. Generic rules for `NtCreateSection` + `NtMapViewOfSection` patterns may correlate, but these APIs are used extensively by legitimate software (memory-mapped file I/O).
+### Kernel callbacks
+
+None. No process creation, no thread creation, no handle to other processes.
+
+### Handle access masks
+
+| Handle | Access |
+|--------|--------|
+| File (write) | `GENERIC_READ \| GENERIC_WRITE \| SYNCHRONIZE` |
+| File (read) | `GENERIC_READ \| SYNCHRONIZE` |
+| Section (write) | `SECTION_MAP_READ \| SECTION_MAP_WRITE` |
+| Section (read) | `SECTION_MAP_READ` |
+
+### User-mode hook evasion
+
+All NT syscalls dispatched via Hell's Hall SSN resolution + indirect `syscall;ret` gadget in ntdll + return-address spoofing (except `NtCreateFile` which exceeds the 10-param spoof limit and uses indirect syscall only).
+
+### Detection surface
+
+- `IRP_MJ_CREATE` on file open is visible and unavoidable. The creation pattern should blend (legitimate path, normal attributes).
+- Paging I/O writes are visible to minifilters that explicitly opt into paging I/O callbacks. Few EDR products do this due to the performance cost.
+- Section-backed reads produce zero filesystem I/O events. Detection would require monitoring section object creation + memory mapping patterns, which is uncommon.
+- No Sigma rules map to section-backed file I/O as a standalone technique.
 
 ## Build
 
 ```
-make all
+make            # -> ghost_write.x64.o
+make verify     # check for CRT helpers, DFR symbols, sensitive strings
+make test       # standalone .exe for debugger testing
 ```
 
-Requires `x86_64-w64-mingw32-gcc`.
+Requires `x86_64-w64-mingw32-gcc` (MinGW-w64 cross toolchain).
 
 ## Usage
 
 ```
-inline-execute ghost_write.x64.o <mode> <path> [data]
+# Write (drop payload to disk)
+inline-execute ghost_write.x64.o 1 C:\path\to\output.bin <binary_data>
+
+# Read (exfiltrate file)
+inline-execute ghost_write.x64.o 0 C:\path\to\target.bin
 ```
 
-Arguments:
-- `short` -- mode: 0 = read, 1 = write
-- `z` -- target file path
-- `b` -- payload data (write mode only)
+Aggressor:
 
-x64 only.
+```
+# Write
+$data = readb("payload.bin");
+bof_pack($bid, "sb", 1, $path, $data);
 
-## OPSEC
+# Read
+bof_pack($bid, "sz", 0, $path);
+```
 
-- Indirect syscalls via `syscall;ret` gadget in ntdll (return address in MEM_IMAGE)
-- Return-address spoofing on all calls except NtCreateFile (frame 0-1 within ntdll)
-- PEB walk + DJB2 hash resolution (zero string residue, no NTDLL$ DFR symbols)
-- No process handles, no thread manipulation, no remote memory operations
-- File creation (`IRP_MJ_CREATE`) is the only conventional minifilter-visible event
+Args:
+1. `short` -- mode: 0 = read, 1 = write
+2. `z-string` -- file path (standard Windows path, e.g. `C:\Users\...`)
+3. `b-binary` -- payload data (write mode only)
 
-## License
+Output:
+- Write: `W <bytes_written>`
+- Read: raw file data via `BeaconOutput`, then `R <file_size>`
 
-MIT
+## OPSEC notes
+
+- Zero NTDLL$/KERNEL32$ DFR symbols in the COFF. All NT APIs resolved via PEB walk + DJB2 hash.
+- Zero plaintext API or DLL name strings in the binary.
+- `objcopy --strip-unneeded` applied to all build outputs.
+- File creation (`IRP_MJ_CREATE`) is unavoidable. Use paths that blend into the target environment.
+- Write I/O appears as paging I/O from the Memory Manager, not as a direct user-mode write.
+- Read I/O produces zero filesystem events beyond the initial file open.
+- All operations are local (own process). No cross-process activity, no ETW-TI events.

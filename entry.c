@@ -124,6 +124,9 @@ typedef struct {
 
 #if defined(_WIN64) && !defined(TEST)
 
+/* Override syscall.h's ISYSCALL11 (spoof trampoline) with a direct
+ * indirect-syscall variant -- NtCreateFile's 11 params exceed SCALL10. */
+#undef ISYSCALL11
 #define ISYSCALL11(e, a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11) \
     (sc_prepare(e), ((NTSTATUS (*)(ULONG_PTR,ULONG_PTR,ULONG_PTR,ULONG_PTR, \
         ULONG_PTR,ULONG_PTR,ULONG_PTR,ULONG_PTR,ULONG_PTR,ULONG_PTR, \
@@ -232,6 +235,12 @@ void go(char *args, int len)
     BOF_USTR    us;
     BOF_OA      oa;
     BOF_IOSB    iosb;
+
+    /* ---- Null-args guard (COFFLoader passes go(NULL,0)) ------------- */
+    if (!args || len < 2) {
+        BeaconPrintf(CALLBACK_ERROR, "no args");
+        g_init = 0; return;
+    }
 
     /* ---- Parse operator arguments ---------------------------------- */
     BeaconDataParse(&parser, args, len);
