@@ -99,3 +99,12 @@ Output:
 - Write I/O appears as paging I/O from the Memory Manager, not as a direct user-mode write.
 - Read I/O produces zero filesystem events beyond the initial file open.
 - All operations are local (own process). No cross-process activity, no ETW-TI events.
+
+
+## Disclaimer
+
+This tool is provided for authorized red-team engagements and security research only. Unauthorized use against systems you do not own or have explicit written permission to test is prohibited. The author assumes no responsibility for misuse or damage caused by this software.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
