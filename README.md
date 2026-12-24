@@ -1,6 +1,6 @@
 # ghost-write
 
-Section-backed file I/O exploiting the minifilter paging I/O blind spot.
+BOF that reads and writes files through section-backed paging I/O, which most minifilters do not intercept.
 
 ## Mechanism
 
@@ -8,7 +8,7 @@ Standard `NtWriteFile` / `NtReadFile` generate `IRP_MJ_WRITE` / `IRP_MJ_READ` th
 
 **Write path**: Creates a file-backed section, maps an RW view into own process, writes data as a pure memory operation (zero IRPs), then calls `NtFlushVirtualMemory` which flushes dirty pages via paging I/O (`IRP_PAGING_IO | IRP_SYNCHRONOUS_PAGING_IO | IRP_NOCACHE`). Most EDR minifilters register only for normal (non-paging) I/O and never see the write.
 
-**Read path**: Creates a readonly file-backed section, maps a readonly view, then reads via `BeaconOutput` directly from the mapped region. Page faults are handled entirely by the Memory Manager (`MmAccessFault`). **Zero `IRP_MJ_READ` events are generated** -- confirmed by Procmon even after filesystem cache flush.
+**Read path**: Creates a readonly file-backed section, maps a readonly view, then reads via `BeaconOutput` directly from the mapped region. Page faults are handled entirely by the Memory Manager (`MmAccessFault`). Zero `IRP_MJ_READ` events are generated. Confirmed by Procmon even after filesystem cache flush.
 
 ## Telemetry
 
@@ -16,7 +16,7 @@ Standard `NtWriteFile` / `NtReadFile` generate `IRP_MJ_WRITE` / `IRP_MJ_READ` th
 
 | Event | Status |
 |-------|--------|
-| All ETW-TI events | **Zero.** All operations are local (own process). No cross-process handle, no remote memory, no thread manipulation. |
+| All ETW-TI events | **Zero.** All operations are local to the calling process. |
 
 ### Minifilter IRPs
 
@@ -28,7 +28,7 @@ Standard `NtWriteFile` / `NtReadFile` generate `IRP_MJ_WRITE` / `IRP_MJ_READ` th
 
 ### Kernel callbacks
 
-None. No process creation, no thread creation, no handle to other processes.
+None. The BOF operates entirely within its own process.
 
 ### Handle access masks
 
@@ -82,9 +82,9 @@ bof_pack($bid, "sz", 0, $path);
 ```
 
 Args:
-1. `short` -- mode: 0 = read, 1 = write
-2. `z-string` -- file path (standard Windows path, e.g. `C:\Users\...`)
-3. `b-binary` -- payload data (write mode only)
+1. `short` - mode: 0 = read, 1 = write
+2. `z-string` - file path (standard Windows path, e.g. `C:\Users\...`)
+3. `b-binary` - payload data (write mode only)
 
 Output:
 - Write: `W <bytes_written>`

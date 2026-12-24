@@ -5,7 +5,7 @@
   "extension_author": "Kazuma Matsumoto",
   "original_author": "Kazuma Matsumoto",
   "repo_url": "https://github.com/y637F9QQ2x/ghost-write",
-  "help": "Section-backed file read/write that bypasses minifilter IRP_MJ_WRITE and IRP_MJ_READ monitoring.",
+  "help": "Section-backed file read/write routed through paging I/O, outside standard minifilter IRP_MJ_WRITE and IRP_MJ_READ interception.",
   "long_help": "Reads or writes files through file-backed section mappings. Write path: maps an RW section view, copies data, flushes via NtFlushVirtualMemory as paging I/O (IRP_PAGING_IO | IRP_NOCACHE). Most EDR minifilters skip paging I/O. Read path: maps a readonly section, reads via page faults handled by the Memory Manager. Zero IRP_MJ_READ generated. x64 only.\n\nModes: 0 = read, 1 = write.\nWrite mode requires the data argument (file path on operator machine).",
   "entrypoint": "go",
   "depends_on": "coff-loader",
